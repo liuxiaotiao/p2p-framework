@@ -256,3 +256,48 @@ def test_launch_peer_dir_serves_old_dir_and_reuses_it(monkeypatch, tmp_path):
     assert served and all("--dir /w/old" in c for c in served)
     fetched = [c for _, c in cmds if "p2pmoe.deploy.fetch" in c and "--plan" in c]
     assert all("--out /w/new" in c and "--reuse-from /w/old" in c for c in fetched)
+
+
+def test_leftover_staged_file_is_used_instead_of_pulled_again(up, tmp_path):
+    """N03：上一轮 --stage 写好了 .next，但没换上；下一轮又拉一份 .partial，把盘写满。
+    .next 正好是这份清单要的 —— 直接用，一个字节都不该再拉。"""
+    url, stats, cfg, d = up
+    old, new = _plans(tmp_path, cfg)
+    out = tmp_path / "w"
+    assert _run("--base-url", url, "--plan", old, "--node", "n2", "--out", out) == 0
+    assert _run("--base-url", url, "--plan", new, "--node", "n2", "--out", out,
+                "--reuse", "--stage") == 0
+    (out / "model.safetensors").unlink()                   # 旧的被删了（盘不够时会这样）
+    (out / "model.safetensors.index.json").unlink()
+    (out / "model.safetensors.partial").write_bytes(b"x" * 4096)   # 再加一个断掉的残留
+    before = stats["bytes"]
+    assert _run("--base-url", url, "--plan", new, "--node", "n2", "--out", out,
+                "--reuse", "--stage") == 0
+    assert stats["bytes"] - before < 64 << 10, "上一轮的 .next 就是要的，不该再拉"
+    assert not (out / F.STAGED).exists() and (out / "model.safetensors.index.json").is_file()
+    _same(out, _direct(d, new, "n2", tmp_path / "ref"))
+
+
+def test_leftover_staged_file_of_another_plan_is_removed_first(up, tmp_path):
+    """.next 不是这份清单要的：先删掉（连同 .partial）再拉，不能让它占着空间。"""
+    url, stats, cfg, d = up
+    old, new = _plans(tmp_path, cfg)
+    out = tmp_path / "w"
+    assert _run("--base-url", url, "--plan", old, "--node", "n2", "--out", out) == 0
+    assert _run("--base-url", url, "--plan", new, "--node", "n2", "--out", out,
+                "--reuse", "--stage") == 0                  # .next = new
+    (out / "model.safetensors.partial").write_bytes(b"x" * 4096)
+    assert _run("--base-url", url, "--plan", old, "--node", "n1", "--out", out,
+                "--reuse") == 0                              # 换成另一份
+    assert not (out / F.STAGED).exists() and not (out / F.STAGED_INDEX).exists()
+    assert not (out / "model.safetensors.partial").exists()
+    _same(out, _direct(d, old, "n1", tmp_path / "ref"))
+
+
+def test_clear_checkpoint_also_removes_staged_files(tmp_path):
+    for f in ("model.safetensors", "model.safetensors.index.json", F.STAGED, F.STAGED_INDEX,
+              "model.safetensors.partial", "config.json"):
+        (tmp_path / f).write_bytes(b"x" * 10)
+    assert F.clear_checkpoint(tmp_path) == 50
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["config.json"]
+

@@ -306,7 +306,15 @@ class Source:
                     log.debug("%s：curl %s，带回 %d 字节，交给续传",
                               name, r.returncode, got)
                     return body.read_bytes(), status
-                raise OSError(f"curl 退出码 {r.returncode}："
+                hint = ""
+                if r.returncode == 23:
+                    # 23 = curl 写不进 -o 那个文件：几乎总是盘满（临时目录在系统盘上）
+                    try:
+                        hint = (f"（写不进临时目录 {td}，那块盘只剩 "
+                                f"{shutil.disk_usage(td).free / 1e9:.2f}GB —— 先腾空间再重跑）")
+                    except OSError:
+                        hint = f"（写不进临时目录 {td} —— 多半是盘满）"
+                raise OSError(f"curl 退出码 {r.returncode}{hint}："
                               f"{r.stderr.decode(errors='replace').strip()[:200]}")
             # **两条传输必须抛同一种异常。** 调用方靠 HTTPError.code 区分
             # 「仓库里没有这个文件」（404，可选文件正常缺席）和「取失败了」；
@@ -1012,13 +1020,13 @@ def commit_staged(out_dir: str | Path) -> bool:
 
 
 # --------------------------------------------------------------------------- #
-def local_checkpoint_keys(out: str | Path) -> set[str] | None:
+def local_checkpoint_keys(out: str | Path, name: str = "model.safetensors") -> set[str] | None:
     """out 里已有的单文件 checkpoint（fetch 的产物）装了哪些张量。
 
     文件不在、头读不通、或者文件长度与头里写的对不上（没下完 / 被截断）都返回
     None —— 只有「完整且读得通」才算有。只读文件头，21GB 的文件也是毫秒级。
     """
-    f = Path(out) / "model.safetensors"
+    f = Path(out) / name
     if not f.is_file():
         return None
     try:
@@ -1039,7 +1047,8 @@ def local_checkpoint_keys(out: str | Path) -> set[str] | None:
 def clear_checkpoint(out: str | Path) -> int:
     """删掉 out 里的权重文件，返回释放的字节数。
 
-    只删权重：`*.safetensors`、下到一半的 `*.partial`、`model.safetensors.index.json`。
+    只删权重：`*.safetensors`、下到一半的 `*.partial`、`model.safetensors.index.json`，
+    以及 --stage 写好没换上的 `.next` 两个文件（不删的话它白占一份空间，下一轮照样写满盘）。
     config.json 与 tokenizer 留着 —— 控制机（它也是节点）的 --model-dir 要读它们。
     """
     d = Path(out)
@@ -1047,7 +1056,7 @@ def clear_checkpoint(out: str | Path) -> int:
         return 0
     freed = 0
     for f in [*d.glob("*.safetensors"), *d.glob("*.partial"),
-              d / "model.safetensors.index.json"]:
+              d / "model.safetensors.index.json", d / STAGED, d / STAGED_INDEX]:
         if f.is_file():
             freed += f.stat().st_size
             f.unlink()
@@ -1487,6 +1496,30 @@ def _main_reusing(args, src: Source, cfg: dict, keys: set[str]) -> int:
             if (out / f).is_file() and not args.dry_run:
                 (out / f).unlink()
         return 0
+    # 上一轮的产物：--stage 写好、但「换上」那步没跑到的 .next；中途断掉的 .partial。
+    # 这两个以前没人管 —— .next 白占一整份（N03：21.5GB），这一轮再写 .partial 就把盘写满
+    # （curl 退出码 23）。.next 正好就是这份清单要的，就直接用，不再拉一遍。
+    staged = local_checkpoint_keys(out, STAGED)
+    if (staged is not None and staged == set(keys) and local_cfg is not None
+            and same_model(local_cfg, cfg)):
+        if args.dry_run:
+            log.info("上一轮已拉好 %s（正是这份清单要的 %d 个张量）—— 会直接用（--dry-run）",
+                     STAGED, len(keys))
+        elif args.stage and have is not None:
+            log.info("上一轮已拉好 %s（正是这份清单要的 %d 个张量）—— 不再拉，等 --commit-staged 换上",
+                     STAGED, len(keys))
+        else:
+            commit_staged(out)
+            log.info("上一轮已拉好 %s（正是这份清单要的 %d 个张量）—— 直接换上", STAGED, len(keys))
+        return 0
+    stale = [out / f for f in (STAGED, STAGED_INDEX, "model.safetensors.partial")
+             if (out / f).is_file()]
+    if stale and not args.dry_run:
+        freed = sum(f.stat().st_size for f in stale)
+        for f in stale:
+            f.unlink()
+        log.info("删掉上一轮的残留 %s（释放 %.1fGB）",
+                 "、".join(f.name for f in stale), freed / 1e9)
     if have is not None and not local_ok:
         log.info("%s 里的旧权重不是这个模型（或没有 config.json）—— 不复用", out)
         if args.replace and not args.dry_run:

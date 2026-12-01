@@ -443,6 +443,12 @@ class PlannerConfig:
     """两轮筛按「轮次」分组，不按 task 分组：所有 task 的第 1 条后段一起收紧，第 2 条一起收紧 ……
     （第 k 条 = 按轮次交错建段时第 k 轮建的那条）。同一组里是不同 task 的段，各用各的驻留集重建。
     single_front 时自动打开（task_deploy --balance-by-round）。"""
+    exact_fallback: bool = False
+    """Step 3 逐条建后段时（非 front_first），beam（deploy_path）建不出就再用精确放置
+    （planner/exact.py，同一目标函数）试一次。beam 在「只剩小卡、要 4–5 台才放得下」的池子上会漏掉
+    可行解：Qwen3-Next 第 3 条 gsm8k 的池子是 N04 + 3 台 RTX6000 + 3 台 T4，beam 返回 None，
+    精确放置给出 N12+N10+N11+N04（65.7ms）。默认 False：beam 建得出的方案一字不变，
+    建不出的也照旧记缺口（task_deploy --exact-fallback）。"""
     tighten_exact: bool = False
     """两轮筛收紧（tighten_lex）重建段时用精确放置（planner/exact.py：枚举节点链 + 逐链 DP 切层，
     目标函数与 deploy_path 相同），不用 beam。收紧时的候选池很小（区间外的段 + 空闲节点），

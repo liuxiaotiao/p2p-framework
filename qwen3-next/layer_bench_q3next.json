@@ -1,0 +1,268 @@
+{
+ "source": "vllm",
+ "default_key": "req@p512g512",
+ "keys": [
+  "decode@p512g512",
+  "prefill@512",
+  "req@p512g512"
+ ],
+ "setup": {
+  "prompt": 512,
+  "gen": 512,
+  "batch": 1,
+  "experts": 256
+ },
+ "per_node": {
+  "N01": {
+   "gpu": "NVIDIA A30",
+   "source": "vllm",
+   "node_factor": 1.0473,
+   "decode@p512g512": 0.3959,
+   "prefill@512": 4.0472,
+   "req@p512g512": 0.4038,
+   "fixed_ms_per_token": 0.981,
+   "memory": {
+    "total_gb": 25.3391,
+    "context_gb": 1.848,
+    "prefill_extra_gb": 0.0,
+    "prefill_extra_at": null,
+    "overhead_ratio": 1.0033,
+    "kv_bytes_per_token_layer": 409.6,
+    "weights_per_layer_gb": 1.68,
+    "embed_gb": 0.1342,
+    "lm_head_gb": 0.1342
+   }
+  },
+  "N10": {
+   "gpu": "Quadro RTX 6000",
+   "source": "vllm",
+   "node_factor": 0.9896,
+   "decode@p512g512": 1.6665,
+   "prefill@512": 57.1576,
+   "req@p512g512": 1.7781,
+   "fixed_ms_per_token": 1.038,
+   "memory": {
+    "total_gb": 23.5952,
+    "context_gb": 1.7571,
+    "prefill_extra_gb": 0.0,
+    "prefill_extra_at": null,
+    "overhead_ratio": 1.0035,
+    "kv_bytes_per_token_layer": 409.6,
+    "weights_per_layer_gb": 1.68,
+    "embed_gb": 0.1342,
+    "lm_head_gb": 0.1342
+   }
+  },
+  "N13": {
+   "gpu": "Tesla T4",
+   "source": "vllm",
+   "node_factor": 0.9933,
+   "decode@p512g512": 2.8088,
+   "prefill@512": 88.7345,
+   "req@p512g512": 2.9821,
+   "fixed_ms_per_token": 1.026,
+   "memory": {
+    "total_gb": 15.6558,
+    "context_gb": 1.7025,
+    "prefill_extra_gb": 0.0,
+    "prefill_extra_at": null,
+    "overhead_ratio": 1.0109,
+    "kv_bytes_per_token_layer": 682.7008,
+    "weights_per_layer_gb": 1.68,
+    "embed_gb": 0.1342,
+    "lm_head_gb": 0.1342
+   }
+  }
+ },
+ "per_gpu": {
+  "NVIDIA A30": {
+   "nodes": [
+    "N01"
+   ],
+   "decode@p512g512": {
+    "mean": 0.3959,
+    "std": 0.0,
+    "n": 1
+   },
+   "prefill@512": {
+    "mean": 4.0472,
+    "std": 0.0,
+    "n": 1
+   },
+   "req@p512g512": {
+    "mean": 0.4038,
+    "std": 0.0,
+    "n": 1
+   },
+   "fixed_ms_per_token": 0.981,
+   "memory": {
+    "total_gb": {
+     "mean": 25.3391,
+     "std": 0.0,
+     "n": 1
+    },
+    "context_gb": {
+     "mean": 1.848,
+     "std": 0.0,
+     "n": 1
+    },
+    "prefill_extra_gb": {
+     "mean": 0.0,
+     "std": 0.0,
+     "n": 1
+    },
+    "overhead_ratio": {
+     "mean": 1.0033,
+     "std": 0.0,
+     "n": 1
+    },
+    "kv_bytes_per_token_layer": {
+     "mean": 409.6,
+     "std": 0.0,
+     "n": 1
+    },
+    "weights_per_layer_gb": {
+     "mean": 1.68,
+     "std": 0.0,
+     "n": 1
+    },
+    "embed_gb": {
+     "mean": 0.1342,
+     "std": 0.0,
+     "n": 1
+    },
+    "lm_head_gb": {
+     "mean": 0.1342,
+     "std": 0.0,
+     "n": 1
+    }
+   }
+  },
+  "Quadro RTX 6000": {
+   "nodes": [
+    "N10"
+   ],
+   "decode@p512g512": {
+    "mean": 1.6665,
+    "std": 0.0,
+    "n": 1
+   },
+   "prefill@512": {
+    "mean": 57.1576,
+    "std": 0.0,
+    "n": 1
+   },
+   "req@p512g512": {
+    "mean": 1.7781,
+    "std": 0.0,
+    "n": 1
+   },
+   "fixed_ms_per_token": 1.038,
+   "memory": {
+    "total_gb": {
+     "mean": 23.5952,
+     "std": 0.0,
+     "n": 1
+    },
+    "context_gb": {
+     "mean": 1.7571,
+     "std": 0.0,
+     "n": 1
+    },
+    "prefill_extra_gb": {
+     "mean": 0.0,
+     "std": 0.0,
+     "n": 1
+    },
+    "overhead_ratio": {
+     "mean": 1.0035,
+     "std": 0.0,
+     "n": 1
+    },
+    "kv_bytes_per_token_layer": {
+     "mean": 409.6,
+     "std": 0.0,
+     "n": 1
+    },
+    "weights_per_layer_gb": {
+     "mean": 1.68,
+     "std": 0.0,
+     "n": 1
+    },
+    "embed_gb": {
+     "mean": 0.1342,
+     "std": 0.0,
+     "n": 1
+    },
+    "lm_head_gb": {
+     "mean": 0.1342,
+     "std": 0.0,
+     "n": 1
+    }
+   }
+  },
+  "Tesla T4": {
+   "nodes": [
+    "N13"
+   ],
+   "decode@p512g512": {
+    "mean": 2.8088,
+    "std": 0.0,
+    "n": 1
+   },
+   "prefill@512": {
+    "mean": 88.7345,
+    "std": 0.0,
+    "n": 1
+   },
+   "req@p512g512": {
+    "mean": 2.9821,
+    "std": 0.0,
+    "n": 1
+   },
+   "fixed_ms_per_token": 1.026,
+   "memory": {
+    "total_gb": {
+     "mean": 15.6558,
+     "std": 0.0,
+     "n": 1
+    },
+    "context_gb": {
+     "mean": 1.7025,
+     "std": 0.0,
+     "n": 1
+    },
+    "prefill_extra_gb": {
+     "mean": 0.0,
+     "std": 0.0,
+     "n": 1
+    },
+    "overhead_ratio": {
+     "mean": 1.0109,
+     "std": 0.0,
+     "n": 1
+    },
+    "kv_bytes_per_token_layer": {
+     "mean": 682.7008,
+     "std": 0.0,
+     "n": 1
+    },
+    "weights_per_layer_gb": {
+     "mean": 1.68,
+     "std": 0.0,
+     "n": 1
+    },
+    "embed_gb": {
+     "mean": 0.1342,
+     "std": 0.0,
+     "n": 1
+    },
+    "lm_head_gb": {
+     "mean": 0.1342,
+     "std": 0.0,
+     "n": 1
+    }
+   }
+  }
+ }
+}

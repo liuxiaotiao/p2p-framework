@@ -607,6 +607,12 @@ def _plan_once(
             legacy_beam=cfg.beam_legacy,
             hop_slack=cfg.max_hops_slack,
         )
+        if s is None and cfg.exact_fallback:
+            s = exact_path(spec, sorted(free), node_map, net, build_obj,
+                           hop_slack=cfg.max_hops_slack)
+            log.append(
+                f"[Step 3] task {t.name} 第 {len(segs) + 1} 条 beam 建不出 → 精确放置"
+                + (f"建出 {s.label()} {s.delay_ms:.1f}ms" if s is not None else "也建不出"))
         if s is None:
             log.append(
                 f"[Step 3] task {t.name} 只建出 {len(segs)}/{quota[t.name]} 条"

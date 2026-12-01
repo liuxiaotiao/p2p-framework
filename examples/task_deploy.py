@@ -218,6 +218,9 @@ def main() -> int:
     ap.add_argument("--balance-by-round", action="store_true",
                     help="后段按轮次分组收紧：所有 task 的第 1 条一起平衡、第 2 条一起平衡……；"
                          "--single-front 时自动打开")
+    ap.add_argument("--exact-fallback", action="store_true",
+                    help="逐条建后段时 beam 建不出，就用精确放置（planner/exact.py）再试一次；"
+                         "beam 建得出的方案不变（PlannerConfig.exact_fallback）")
     ap.add_argument("--tighten-exact", action="store_true",
                     help="两轮筛收紧时用精确放置重建段（planner/exact.py），不用 beam；--single-front 时自动打开")
     ap.add_argument("--single-front", action="store_true",
@@ -446,6 +449,7 @@ def main() -> int:
                         single_front=args.single_front,
                         balance_memory=args.balance_memory,
                         tighten_exact=args.tighten_exact,
+                        exact_fallback=args.exact_fallback,
                         balance_by_round=args.balance_by_round,
                         front_first=args.front_first,
                         chain_beam=args.chain_beam,

@@ -1441,6 +1441,36 @@ REPLACE=1 bash ./deploy_15.sh fetch                  # 12 台各拉自己那 4 �
 bash ./deploy_15.sh verify
 ```
 
+### 5.24 Qwen3-Next 后段优先（只规划 gsm8k / mbpp，前段 = 第 1–2 层全专家）
+
+输入在 `qwen3-next/expert_sets_90/`：裁剪集 `qwen3next_expert_sets_90_union.json`（每层覆盖 90%，512 选 ~240）、
+逐层实测 `summary_by_gpu_planner.json`（每个型号只量了一台：N01 / N10 / N13，其余按同型号套用）与说明
+`planner_readme.txt`。先转成 layer_bench 表（专家数取 256，接近裁剪后每层的平均个数）：
+
+```bash
+python3 -m p2pmoe.deploy.vllm_summary qwen3-next/expert_sets_90/summary_by_gpu_planner.json \
+  --prompt 512 --gen 512 --batch 1 --experts 256 --out qwen3-next/layer_bench_q3next.json
+C="--data task --config qwen3-next/config.json --phase prefill --tasks gsm8k=1,mbpp=1 \
+   --expert-sets qwen3-next/expert_sets_90/qwen3next_expert_sets_90_union.json --l0 2 --front-full \
+   --layer-times qwen3-next/layer_bench_q3next.json --layer-time-key req@p512g512 \
+   --measured-mem --mem-margin-gb 0 --kv-reserve-gb 1 --endpoint-w 0 --balance-memory --single-front"
+python3 examples/task_deploy.py $C --theory-times --save-plan qwen3-next/plan_q3next_1f_theory.json
+python3 examples/task_deploy.py $C                --save-plan qwen3-next/plan_q3next_1f_lb.json
+```
+
+一条后段（第 3–48 层）约 75GB，要 4 台 A30；显存上界 3 条（gsm8k 2、mbpp 1），实际建出 2 条：
+第 3 条 gsm8k 建的时候只剩 1 台 A30 + RTX6000 + T4，beam 建不出，记缺口。两份清单都是 2 条后段、9 台，前段在 A30：
+
+| 清单 | 前段 | mbpp | gsm8k | 每 token |
+|---|---|---|---|---|
+| `plan_q3next_1f_theory` | N01 | N02→N03→N05→N04 | N06→N09→N07→N08 | 17.0 / 19.4ms |
+| `plan_q3next_1f_lb` | N04 | N01→N02→N03→N05 | N06→N09→N07→N08 | 19.6 / 21.9ms |
+
+`--exact-fallback`（默认关）会用精确放置补出第 3 条（RTX6000 ×3 + A30），但 A30 全被后段占掉、前段只能放 T4，
+layer bench 下那条要 75ms、前两条也慢约 10ms —— 暂不用。
+KV 每台留 1GB：Qwen3-Next 只有 1/4 的层是全注意力，每 token 每层平均 0.4KiB，1GB 远够用。
+部署：`source qwen3-next/use_plan.sh q3next_1f_lb`（或 `q3next_1f_theory`）→ `REPLACE=1 bash ./deploy_15.sh fetch` → `verify`。
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

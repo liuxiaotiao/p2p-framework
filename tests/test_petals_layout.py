@@ -51,3 +51,43 @@ def test_repo_petals_cap8_plan_is_reproducible(tmp_path, capsys):
     assert {n["node"] for n in man["nodes"]} == {
         "N06", "N01", "N07", "N08", "N09", "N10", "N02", "N03", "N04", "N05", "N11", "N12"}
     assert all(len(l["experts"]) == 128 for n in man["nodes"] for l in n["layers"])
+
+
+def test_old_topology_numbers_are_remapped_by_machine_name(tmp_path):
+    """Qwen3-Next 的 Petals 分配用的是 11-05 之前的编号（旧 N09 = wash1 = RTX6000，现在的 N09 是 A30）。
+    IP 与编号都换过，只有机器名没变 —— 按机器名换编号，换完核对 GPU 型号。"""
+    pl = _load("petals_to_layout")
+    old = tmp_path / "old.txt"
+    new = tmp_path / "new.txt"
+    old.write_text("N01 192.168.1.6 # A30 24GB (rutg1)\n"
+                   "N09 192.168.3.4 # RTX6000 24GB (wash1)\n"
+                   "N12 192.168.3.3 # TeslaT4 16GB (wash4)\n", encoding="utf-8")
+    new.write_text("# 注释行\nN01  192.168.1.3   # A30 24GB   (rutg1；卡型来自 node_list)\n"
+                   "N09  192.168.2.3   # A30 24GB   (prin4；…)\n"
+                   "N10  192.168.3.2   # RTX6000 24GB   (wash1；…)\n"
+                   "N13  192.168.3.5   # T4 16GB   (wash4；…)\n", encoding="utf-8")
+    plan = {"chains": {"A": {"servers": [
+        {"node": "N01", "gpu": "A30", "layers": "0:4"},
+        {"node": "N09", "gpu": "RTX6000", "layers": "4:8"},
+        {"node": "N12", "gpu": "T4", "layers": "8:12"}]}}}
+    nw = pl.read_hosts(new)
+    gpu = {k: g for k, (_, g) in nw.items()}
+    with pytest.raises(SystemExit, match="旧编号"):            # 不换编号：N09 型号对不上
+        pl.convert(plan, gpu_of=gpu)
+    remap = pl.node_remap(pl.read_hosts(old), nw)
+    assert remap == {"N01": "N01", "N09": "N10", "N12": "N13"}
+    lay = pl.convert(plan, remap=remap, gpu_of=gpu)
+    ch = lay["channels"][0]
+    assert ch["front"] == [{"node": "N01", "layers": [1, 4]}]
+    assert [x["node"] for x in ch["back"]] == ["N10", "N13"]
+
+
+def test_machine_missing_from_new_topology_is_an_error(tmp_path):
+    pl = _load("petals_to_layout")
+    old = tmp_path / "old.txt"
+    new = tmp_path / "new.txt"
+    old.write_text("N13 192.168.4.3 # RTX6000 24GB (star1)\n", encoding="utf-8")
+    new.write_text("N14 192.168.4.2 # T4 16GB (mich1)\n", encoding="utf-8")
+    remap = pl.node_remap(pl.read_hosts(old), pl.read_hosts(new))
+    with pytest.raises(SystemExit, match="找不到"):
+        pl.convert({"chains": {"A": {"servers": [{"node": "N13", "layers": "0:4"}]}}}, remap=remap)

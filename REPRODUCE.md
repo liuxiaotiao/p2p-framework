@@ -1410,6 +1410,37 @@ vLLM 下 RTX6000 每层 ~2.0ms、T4 ~3.4ms，是 A30（~0.34ms）的 6–10 倍�
 kv 预留 1.5GB（latent 口径每 token 每层 1152B，一台 ~22 层约 6 万 token）；2GB 起 gsm8k/mbpp 第 2 条建不出、
 或首节点落到 T4。部署：`source glm47flash/use_plan.sh vllm_ff`（或 `vllm_1f`）→ `REPLACE=1 bash ./deploy_15.sh fetch` → `verify`。
 
+### 5.23 Qwen3-Next 的 Petals 分配（`qwen3-next/plan_petals_cap4.json`）
+
+Petals 给的原始文件在 `qwen3-next/petals/`（`plan_qwen3next_16k_cap4.json` + `config.json` + `model.safetensors.index.json`）。
+**它用的是 11-05 之前的节点编号**（`task/hosts_old.txt`：旧 N09–N11 = wash1–3 RTX6000、旧 N12 = wash4 T4），
+直接转会把层放到现在的 N09（A30）上。按机器名换成现在的编号，换完逐台核对 GPU 型号：
+
+```bash
+python3 examples/petals_to_layout.py qwen3-next/petals/plan_qwen3next_16k_cap4.json \
+  --old-hosts task/hosts_old.txt --hosts task/hosts.txt --out qwen3-next/layout_petals_cap4.json
+#   旧编号 → 现在（按机器名）：N09→N10、N10→N11、N11→N12、N12→N13
+python3 examples/manual_plan.py qwen3-next/layout_petals_cap4.json --config qwen3-next/config.json \
+  --ctx 16384 --out qwen3-next/plan_petals_cap4.json
+```
+
+1 条链、12 台、每台 4 层、专家全装（约 13.2GB/台，末台 N13 再加输出头约 0.6GB），L₀ = 4；N09、N14、N15 空闲：
+
+| 前段（第 1–4 层） | 后段 |
+|---|---|
+| N01 | N02 → N03 → N04 → N05 → N06 → N07 → N08 → N10 → N11 → N12（RTX） → N13（T4，第 45–48 层） |
+
+**在 wash1 上**：
+
+```bash
+cd /home/ubuntu/p2p-framework && conda activate moe && git pull
+HOSTS=task/hosts.txt bash ./deploy_15.sh stop
+source qwen3-next/use_plan.sh petals_cap4            # WEIGHTS=weights-q3next，HOSTS 只含这 12 台
+bash ./deploy_15.sh sync
+REPLACE=1 bash ./deploy_15.sh fetch                  # 12 台各拉自己那 4 层（全部 512 个专家）
+bash ./deploy_15.sh verify
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

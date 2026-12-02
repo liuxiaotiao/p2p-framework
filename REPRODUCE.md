@@ -1468,6 +1468,8 @@ python3 examples/task_deploy.py $C                --save-plan qwen3-next/plan_q3
 
 `--exact-fallback`（默认关）会用精确放置补出第 3 条（RTX6000 ×3 + A30），但 A30 全被后段占掉、前段只能放 T4，
 layer bench 下那条要 75ms、前两条也慢约 10ms —— 暂不用。
+理论值下补出的 3 条版另存一份：`$C --theory-times --exact-fallback --save-plan qwen3-next/plan_q3next_1f_theory_3ch.json`
+（前段 N13（T4）；mbpp N02→N03→N05→N04、gsm8k N06→N09→N07→N08、gsm8k N12→N10→N11→N01；每 token 24.2 / 24.5 / 27.1ms，13 台）。
 KV 每台留 1GB：Qwen3-Next 只有 1/4 的层是全注意力，每 token 每层平均 0.4KiB，1GB 远够用。
 部署：`source qwen3-next/use_plan.sh q3next_1f_lb`（或 `q3next_1f_theory`）→ `REPLACE=1 bash ./deploy_15.sh fetch` → `verify`。
 

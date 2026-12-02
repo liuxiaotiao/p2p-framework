@@ -13,7 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 Q = ROOT / "qwen3-next"
-CASES = [("theory", ["--theory-times"]), ("lb", [])]
+CASES = [("theory", ["--theory-times"]), ("lb", []),
+         ("theory_3ch", ["--theory-times", "--exact-fallback"])]
 
 
 def _run(monkeypatch, out, extra):

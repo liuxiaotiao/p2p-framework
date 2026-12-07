@@ -7,8 +7,9 @@
         --layer-times qwen3-30b/layer_bench_wash1_1105.json --kv-reserve-gb 2 --topo task4/topo_fabric_mbps.json
 
 * Petals 的 ``layers`` 是 0-based 半开切片：``"0:8"`` = 第 1–8 层；这里转成 1-based 闭区间 ``[1, 8]``；
-* 每条链切成前段 + 后段：前段 = 从第 1 层起、到第 L₀ 层为止的那几台（L₀ 默认取第一台的末层，
-  也可用 ``--l0`` 指定，但 L₀ 必须正好落在两台的交界上 —— 一台机器只属于一条段）；
+* 每条链切成前段 + 后段：前段 = 从第 1 层起、到第 L₀ 层为止的那几台（L₀ 默认取**每条链**第一台的
+  末层，各链可以不同 —— 协调器只把前段配给起点正好接上的后段；也可用 ``--l0`` 统一指定，
+  但 L₀ 必须正好落在每条链两台的交界上 —— 一台机器只属于一条段）；
 * 专家全装（Petals 跑的是完整模型），后段标 ``task: any`` 进共享池：识别成哪个 task 都派到这里；
 * Petals 的 ``client`` 不进清单 —— 这里的控制器照旧在 wash1 上；
 * Petals 那边用的节点编号若是**旧拓扑**的（2026-11-05 之前，``task/hosts_old.txt``），用
@@ -83,12 +84,13 @@ def convert(plan: dict, l0: int | None = None, remap: dict[str, str] | None = No
         chans.append({"task": "any", "chain": name,
                       "front": [x for x in segs if x["layers"][1] <= cut],
                       "back": [x for x in segs if x["layers"][0] > cut]})
-    l0s = {c["front"][-1]["layers"][1] for c in chans}
-    if len(l0s) != 1:
-        raise SystemExit(f"各条链的 L₀ 不一致：{sorted(l0s)} —— 用 --l0 统一")
-    return {"_note": "由 examples/petals_to_layout.py 从 Petals 分配转来：完整模型（专家全装），"
-                     "原表层号是 0-based 切片（0:8 = 第 1–8 层）；task=any → 共享后段池。",
-            "l0": l0s.pop(), "channels": chans}
+    l0s = sorted({c["front"][-1]["layers"][1] for c in chans})
+    note = ("由 examples/petals_to_layout.py 从 Petals 分配转来：完整模型（专家全装），"
+            "原表层号是 0-based 切片（0:8 = 第 1–8 层）；task=any → 共享后段池。")
+    if len(l0s) > 1:
+        note += (f"各链前段到的层不同（{l0s}）：顶层 l0 取最小值，前段只配起点接得上的后段"
+                 "（Coordinator._compatible）。")
+    return {"_note": note, "l0": l0s[0], "channels": chans}
 
 
 def main(argv=None) -> int:
@@ -117,7 +119,9 @@ def main(argv=None) -> int:
     for c in lay["channels"]:
         print(f"  链 {c['chain']}：前段 " + " → ".join(f"{x['node']}{x['layers']}" for x in c["front"])
               + "；后段 " + " → ".join(f"{x['node']}{x['layers']}" for x in c["back"]))
-    print(f"L₀ = {lay['l0']}，布局已存 {a.out}")
+    ends = sorted({c["front"][-1]["layers"][1] for c in lay["channels"]})
+    print(f"L₀ = {lay['l0']}" + (f"（各链前段分别到第 {ends} 层）" if len(ends) > 1 else "")
+          + f"，布局已存 {a.out}")
     return 0
 
 

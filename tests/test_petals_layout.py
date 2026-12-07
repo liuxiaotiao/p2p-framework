@@ -91,3 +91,15 @@ def test_machine_missing_from_new_topology_is_an_error(tmp_path):
     remap = pl.node_remap(pl.read_hosts(old), pl.read_hosts(new))
     with pytest.raises(SystemExit, match="找不到"):
         pl.convert({"chains": {"A": {"servers": [{"node": "N13", "layers": "0:4"}]}}}, remap=remap)
+
+
+def test_chains_may_cut_at_different_layers():
+    """GLM 16k_auto：链 A 第一台 0:12、链 C 第一台 0:13 —— 各链按自己第一台切，顶层 l0 取最小。"""
+    pl = _load("petals_to_layout")
+    lay = pl.convert({"chains": {
+        "A": {"servers": [{"node": "a1", "layers": "0:12"}, {"node": "a2", "layers": "12:47"}]},
+        "C": {"servers": [{"node": "c1", "layers": "0:13"}, {"node": "c2", "layers": "13:47"}]}}})
+    assert lay["l0"] == 12
+    a, c = lay["channels"]
+    assert a["front"] == [{"node": "a1", "layers": [1, 12]}] and a["back"][0]["layers"] == [13, 47]
+    assert c["front"] == [{"node": "c1", "layers": [1, 13]}] and c["back"][0]["layers"] == [14, 47]

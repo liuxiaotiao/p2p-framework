@@ -1,0 +1,128 @@
+{
+  "_note": "由 examples/petals_to_layout.py 从 Petals 分配转来：完整模型（专家全装），原表层号是 0-based 切片（0:8 = 第 1–8 层）；task=any → 共享后段池。各链前段到的层不同（[12, 13]）：顶层 l0 取最小值，前段只配起点接得上的后段（Coordinator._compatible）。",
+  "l0": 12,
+  "channels": [
+    {
+      "task": "any",
+      "chain": "A",
+      "front": [
+        {
+          "node": "N01",
+          "layers": [
+            1,
+            12
+          ]
+        }
+      ],
+      "back": [
+        {
+          "node": "N02",
+          "layers": [
+            13,
+            24
+          ]
+        },
+        {
+          "node": "N03",
+          "layers": [
+            25,
+            36
+          ]
+        },
+        {
+          "node": "N04",
+          "layers": [
+            37,
+            47
+          ]
+        }
+      ]
+    },
+    {
+      "task": "any",
+      "chain": "B",
+      "front": [
+        {
+          "node": "N06",
+          "layers": [
+            1,
+            12
+          ]
+        }
+      ],
+      "back": [
+        {
+          "node": "N05",
+          "layers": [
+            13,
+            24
+          ]
+        },
+        {
+          "node": "N07",
+          "layers": [
+            25,
+            36
+          ]
+        },
+        {
+          "node": "N08",
+          "layers": [
+            37,
+            47
+          ]
+        }
+      ]
+    },
+    {
+      "task": "any",
+      "chain": "C",
+      "front": [
+        {
+          "node": "N10",
+          "layers": [
+            1,
+            13
+          ]
+        }
+      ],
+      "back": [
+        {
+          "node": "N11",
+          "layers": [
+            14,
+            26
+          ]
+        },
+        {
+          "node": "N12",
+          "layers": [
+            27,
+            39
+          ]
+        },
+        {
+          "node": "N13",
+          "layers": [
+            40,
+            47
+          ]
+        }
+      ]
+    }
+  ],
+  "_remap": {
+    "N01": "N01",
+    "N02": "N02",
+    "N03": "N03",
+    "N04": "N04",
+    "N05": "N05",
+    "N06": "N06",
+    "N07": "N07",
+    "N08": "N08",
+    "N09": "N10",
+    "N10": "N11",
+    "N11": "N12",
+    "N12": "N13"
+  }
+}

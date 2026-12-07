@@ -1473,6 +1473,38 @@ layer bench 下那条要 75ms、前两条也慢约 10ms —— 暂不用。
 KV 每台留 1GB：Qwen3-Next 只有 1/4 的层是全注意力，每 token 每层平均 0.4KiB，1GB 远够用。
 部署：`source qwen3-next/use_plan.sh q3next_1f_lb`（或 `q3next_1f_theory`）→ `REPLACE=1 bash ./deploy_15.sh fetch` → `verify`。
 
+### 5.25 GLM-4.7-Flash 的 Petals 新分配（`glm47flash/plan_petals_auto.json`，各链 L₀ 不同）
+
+原始文件 `glm47flash/petals/plan_glm47flash_16k_auto.json`，用的是**旧拓扑编号**（同 5.23），按机器名换成现在的：
+
+```bash
+python3 examples/petals_to_layout.py glm47flash/petals/plan_glm47flash_16k_auto.json \
+  --old-hosts task/hosts_old.txt --hosts task/hosts.txt --out glm47flash/layout_petals_auto.json
+#   旧编号 → 现在（按机器名）：N09→N10、N10→N11、N11→N12、N12→N13
+python3 examples/manual_plan.py glm47flash/layout_petals_auto.json --config glm47flash/config.json \
+  --ctx 16384 --out glm47flash/plan_petals_auto.json
+```
+
+3 条链、12 台，专家全装；N09、N14、N15 空闲：
+
+| 链 | 前段 | 后段 |
+|---|---|---|
+| A | N01[1–12] | N02[13–24] → N03[25–36] → N04[37–47] |
+| B | N06[1–12] | N05[13–24] → N07[25–36] → N08[37–47] |
+| C | N10[1–13]（RTX） | N11[14–26] → N12[27–39]（RTX） → N13[40–47]（T4） |
+
+**链 C 的前段到第 13 层，别的到第 12 层。** 以前要求所有前段 L₀ 一致（任何前段配任何后段都接得上）；
+现在允许不同：清单的 L₀ 取最小值（12，识别器只看前 12 层），协调器派发时只把前段配给
+「起点 = 它的末层 + 1」的后段（`Coordinator._compatible`）—— F2 只会配 Bany2，F0、F1 配 Bany0 / Bany1。
+空闲的后段都接不上时排队，日志写「起点都接不上前段 …」。L₀ 一致的方案行为不变（`tests/test_mixed_l0.py`）。
+
+```bash
+source glm47flash/use_plan.sh petals_auto
+bash ./deploy_15.sh sync
+REPLACE=1 bash ./deploy_15.sh fetch      # 集群里有 petals_cap8 的完整 GLM 时基本都是节点互传
+bash ./deploy_15.sh verify
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

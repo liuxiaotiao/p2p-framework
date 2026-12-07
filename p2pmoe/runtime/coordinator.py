@@ -248,6 +248,17 @@ class Coordinator:
         else:
             self.front_pools = {}
 
+        # 各条段的层区间。规划器的方案 L₀ 一致，任何前段配任何后段都首尾相接；Petals 的逐链切法
+        # 可以不一致（GLM 16k_auto：链 C 的前段到第 13 层，链 A、B 到第 12 层）—— 前段只能配
+        # 起点正好是「它的末层 + 1」的后段，否则少算或重算一层，输出直接是乱的，还不报错。
+        def _span(info):
+            sp = info.get("splits") or []
+            return (int(sp[0][0]), int(sp[-1][1])) if sp else None
+        self._front_hi = {sid: s[1] for sid, info in manifest.segments.items()
+                          if info.get("role") == "front" and (s := _span(info))}
+        self._back_lo = {sid: s[0] for sid, info in manifest.segments.items()
+                         if str(info.get("role", "")).startswith("back:") and (s := _span(info))}
+
         self.seg_head = {sid: info.get("head") or list(info["nodes"])[0]
                          for sid, info in manifest.segments.items()}
         self.seg_nodes = {sid: list(info["nodes"]) for sid, info in manifest.segments.items()}
@@ -515,19 +526,44 @@ class Coordinator:
                 return
         self._start_front(nxt)
 
+    def _compatible(self, f: str | None, b: str) -> bool:
+        """前段 f 的输出能不能直接喂给后段 b：后段起点 = 前段末层 + 1。L₀ 一致时恒为真。"""
+        fh, bl = self._front_hi.get(f), self._back_lo.get(b)
+        return fh is None or bl is None or bl == fh + 1
+
+    def _take_back(self, q: "deque[str] | None", f: str | None) -> str | None:
+        """从空闲队列里取第一条接得上前段 f 的后段（L₀ 一致时就是队首）。"""
+        if not q:
+            return None
+        for i, b in enumerate(q):
+            if self._compatible(f, b):
+                del q[i]
+                return b
+        return None
+
     def _release_back(self, task: str, b: str) -> None:
         """后段用完归还。同理，等这个池的请求优先。
 
-        原始模型路径（SHARED_POOL）谁都能接：放出来时交给**所有**池里等得最久的那条。"""
+        原始模型路径（SHARED_POOL）谁都能接：放出来时交给**所有**池里等得最久的那条。
+        只交给前段接得上它的请求（L₀ 一致时就是队首）。"""
+        def first_ok(q):
+            return next((r for r in q if self._compatible(r.front, b)), None) if q else None
+
         with self._lock:
             if task == SHARED_POOL:
-                heads = [(q[0].t0, u) for u, q in self._await_back.items() if q]
-                u = min(heads)[1] if heads else None
-                nxt = self._await_back[u].popleft() if u is not None else None
+                cands = [(r.t0, u, r) for u, q in self._await_back.items()
+                         if (r := first_ok(q)) is not None]
+                if cands:
+                    _, u, nxt = min(cands, key=lambda x: (x[0], x[1]))
+                    self._await_back[u].remove(nxt)
+                else:
+                    u = nxt = None
             else:
                 q = self._await_back.get(task)
                 u = task
-                nxt = q.popleft() if q else None
+                nxt = first_ok(q)
+                if nxt is not None:
+                    q.remove(nxt)
             if nxt is None:
                 self.free_backs.setdefault(task, deque()).append(b)
                 return
@@ -612,17 +648,24 @@ class Coordinator:
         with self._lock:
             q = self.free_backs.get(task)
             shared = self.free_backs.get(SHARED_POOL) if task != SHARED_POOL else None
-            if q:
-                b = q.popleft()
-            elif shared:
+            # 只取接得上 rec.front 的后段（L₀ 一致时就是队首，与原来一样）
+            b = self._take_back(q, rec.front)
+            if b is None and shared:
                 # 原始模型路径（task_deploy --raw-fill）：专属池全忙时溢出过去 ——
                 # 它装全部专家，哪个 task 都能接
-                b, pool = shared.popleft(), SHARED_POOL
-            else:
+                b = self._take_back(shared, rec.front)
+                if b is not None:
+                    pool = SHARED_POOL
+            if b is None:
                 self._await_back.setdefault(task, deque()).append(rec)
                 depth = len(self._await_back[task])
-                b = None
+                idle_mismatch = bool(q) or bool(shared)
         if b is None:
+            if idle_mismatch:
+                rec.log(f"{task} 池有空闲后段，但起点都接不上前段 {rec.front}"
+                        f"（它到第 {self._front_hi.get(rec.front)} 层）—— 排队等接得上的那条"
+                        f"（队深 {depth}）")
+                return
             rec.log(f"{task} 池 {self.back_capacity[task]} 条全忙"
                     + ("、原始模型路径也全忙" if self.back_capacity.get(SHARED_POOL)
                        and task != SHARED_POOL else "")

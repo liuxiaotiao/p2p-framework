@@ -1,0 +1,207 @@
+{
+  "model": {
+    "layers": 47,
+    "layer_gb_bf16": 1.271,
+    "layer_params_m": 635.3,
+    "active_params_m": 69.1,
+    "kv_bytes_per_token_layer": 20480,
+    "cache_tokens": 16384,
+    "block_gib": 1.508,
+    "fixed_gib": 1.786,
+    "kv_gib_per_layer": 0.312,
+    "active_ratio_vs_qwen3": 1.21,
+    "t_layer_a30_ms": 0.455,
+    "client_ms": 108.0,
+    "quant": "none"
+  },
+  "limits": {
+    "max_layers": null,
+    "disk_layers": null,
+    "max_disk_gb": 30.0,
+    "disk_free_gb": null
+  },
+  "constants": {
+    "hop_ms": 28.0,
+    "t_layer_a30_ms": 0.45539258262528803,
+    "client_ms": 108.03664700926707
+  },
+  "chains": {
+    "A": {
+      "client": "N01",
+      "servers": [
+        {
+          "node": "N01",
+          "gpu": "A30",
+          "layers": "0:12",
+          "n_layers": 12,
+          "max_layers": 13,
+          "mem_gib": 19.9,
+          "one_way_delay_ms": 0.0,
+          "bandwidth_mbps": null,
+          "hop_ms": 33.46
+        },
+        {
+          "node": "N02",
+          "gpu": "A30",
+          "layers": "12:24",
+          "n_layers": 12,
+          "max_layers": 13,
+          "mem_gib": 19.9,
+          "one_way_delay_ms": 0.0355,
+          "bandwidth_mbps": 16392.0,
+          "hop_ms": 33.54
+        },
+        {
+          "node": "N03",
+          "gpu": "A30",
+          "layers": "24:36",
+          "n_layers": 12,
+          "max_layers": 13,
+          "mem_gib": 19.9,
+          "one_way_delay_ms": 0.041,
+          "bandwidth_mbps": 20152.5,
+          "hop_ms": 33.55
+        },
+        {
+          "node": "N04",
+          "gpu": "A30",
+          "layers": "36:47",
+          "n_layers": 11,
+          "max_layers": 13,
+          "mem_gib": 18.4,
+          "one_way_delay_ms": 0.0475,
+          "bandwidth_mbps": 16356.5,
+          "hop_ms": 33.11
+        }
+      ],
+      "tpot_ms": 241.7,
+      "network_ms": 0.25
+    },
+    "B": {
+      "client": "N06",
+      "servers": [
+        {
+          "node": "N06",
+          "gpu": "A30",
+          "layers": "0:12",
+          "n_layers": 12,
+          "max_layers": 13,
+          "mem_gib": 19.9,
+          "one_way_delay_ms": 0.0,
+          "bandwidth_mbps": null,
+          "hop_ms": 33.46
+        },
+        {
+          "node": "N05",
+          "gpu": "A30",
+          "layers": "12:24",
+          "n_layers": 12,
+          "max_layers": 13,
+          "mem_gib": 19.9,
+          "one_way_delay_ms": 1.1963,
+          "bandwidth_mbps": 16166.5,
+          "hop_ms": 35.86
+        },
+        {
+          "node": "N07",
+          "gpu": "A30",
+          "layers": "24:36",
+          "n_layers": 12,
+          "max_layers": 13,
+          "mem_gib": 19.9,
+          "one_way_delay_ms": 0.0437,
+          "bandwidth_mbps": 20116.5,
+          "hop_ms": 33.56
+        },
+        {
+          "node": "N08",
+          "gpu": "A30",
+          "layers": "36:47",
+          "n_layers": 11,
+          "max_layers": 13,
+          "mem_gib": 18.4,
+          "one_way_delay_ms": 0.042,
+          "bandwidth_mbps": 24833.0,
+          "hop_ms": 33.1
+        }
+      ],
+      "tpot_ms": 244.0,
+      "network_ms": 2.56
+    },
+    "C": {
+      "client": "N09",
+      "servers": [
+        {
+          "node": "N09",
+          "gpu": "RTX6000",
+          "layers": "0:13",
+          "n_layers": 13,
+          "max_layers": 13,
+          "mem_gib": 21.4,
+          "one_way_delay_ms": 0.0,
+          "bandwidth_mbps": null,
+          "hop_ms": 35.49
+        },
+        {
+          "node": "N10",
+          "gpu": "RTX6000",
+          "layers": "13:26",
+          "n_layers": 13,
+          "max_layers": 13,
+          "mem_gib": 21.4,
+          "one_way_delay_ms": 0.0413,
+          "bandwidth_mbps": 14483.0,
+          "hop_ms": 35.57
+        },
+        {
+          "node": "N11",
+          "gpu": "RTX6000",
+          "layers": "26:39",
+          "n_layers": 13,
+          "max_layers": 13,
+          "mem_gib": 21.4,
+          "one_way_delay_ms": 0.044,
+          "bandwidth_mbps": 14516.0,
+          "hop_ms": 35.58
+        },
+        {
+          "node": "N12",
+          "gpu": "T4",
+          "layers": "39:47",
+          "n_layers": 8,
+          "max_layers": 8,
+          "mem_gib": 13.8,
+          "one_way_delay_ms": 0.0457,
+          "bandwidth_mbps": 16503.0,
+          "hop_ms": 37.34
+        }
+      ],
+      "tpot_ms": 252.0,
+      "network_ms": 0.26
+    }
+  },
+  "idle": [
+    "N13",
+    "N14",
+    "N15"
+  ],
+  "baseline": [],
+  "CHAINS": "A:N01,N02,N03,N04 B:N06,N05,N07,N08 C:N09,N10,N11,N12",
+  "hosts_blocks": [
+    "N01  blocks=0:12  # A30 | chain A",
+    "N02  blocks=12:24  # A30 | chain A",
+    "N03  blocks=24:36  # A30 | chain A",
+    "N04  blocks=36:47  # A30 | chain A",
+    "N06  blocks=0:12  # A30 | chain B",
+    "N05  blocks=12:24  # A30 | chain B",
+    "N07  blocks=24:36  # A30 | chain B",
+    "N08  blocks=36:47  # A30 | chain B",
+    "N09  blocks=0:13  # RTX6000 | chain C",
+    "N10  blocks=13:26  # RTX6000 | chain C",
+    "N11  blocks=26:39  # RTX6000 | chain C",
+    "N12  blocks=39:47  # T4 | chain C",
+    "N13  blocks=13  # RTX6000 | spare, not in a chain",
+    "N14  blocks=8  # T4 | spare, not in a chain",
+    "N15  blocks=8  # T4 | spare, not in a chain"
+  ]
+}

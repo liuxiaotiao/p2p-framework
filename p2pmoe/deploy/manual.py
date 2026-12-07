@@ -199,7 +199,12 @@ class ManualSpec:
     # -- 查询 -------------------------------------------------------------- #
     @property
     def l0(self) -> int:
-        return self.channels[0].front.layer_hi
+        """各条前段里**最短**的那条到第几层。
+
+        通常各通道一样。Petals 的逐链切法可以不一样（GLM 16k_auto：链 A、B 前段到第 12 层，
+        链 C 到第 13 层）—— 那时清单的 L₀ 取最小值：每条前段都至少有第 1..L₀ 层，
+        识别器只看这几层。哪条前段能配哪条后段由协调器按层区间判断（后段起点 = 前段末层 + 1）。"""
+        return min(ch.front.layer_hi for ch in self.channels)
 
     def experts_at(self, layer: int, n_experts: int,
                    channel: "ChannelLayout | None" = None) -> tuple[int, ...]:
@@ -322,11 +327,8 @@ def _validate(spec: ManualSpec, model: ModelSpec) -> None:
                         f"否则两条请求会在它上面互相污染 KV")
                 seen[v] = f"channel[{i}].{what}"
 
-    l0s = {ch.front.layer_hi for ch in spec.channels}
-    if len(l0s) > 1:
-        errs.append(
-            f"各通道的 L₀ 不一致：{sorted(l0s)}。前段是 task 无关的、后段按 task 建，"
-            f"切点不同就不是同一套划分了 —— 真要这样请分成两次部署")
+    # 各通道的 L₀ 可以不同（Petals 逐链切）：每条通道自己的前段、后段已经在上面核过首尾相接；
+    # 运行时协调器只把前段配给起点正好接上的后段（Coordinator._compatible）。
 
     boxes = [("experts", spec.experts)] + [
         (f"channel[{i}].experts", ch.experts) for i, ch in enumerate(spec.channels)]

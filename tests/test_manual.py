@@ -132,13 +132,27 @@ def test_a_machine_cannot_appear_twice() -> None:
                                      {"front": "n1", "back": "n3"}]})
 
 
-def test_channels_must_share_one_l0() -> None:
-    with pytest.raises(ValueError, match="L₀ 不一致"):
+def test_channels_may_cut_at_different_layers() -> None:
+    """Petals 逐链切（GLM 16k_auto：链 C 前段到 13 层，别的到 12 层）。每条通道自己首尾相接就行；
+    清单的 L₀ 取最小值，配对由协调器按层区间管（test_mixed_l0.py）。"""
+    man, wired = build({"channels": [
+        {"front": [{"node": "n1", "layers": [1, 3]}],
+         "back": [{"node": "n2", "layers": [4, 8]}]},
+        {"front": [{"node": "n3", "layers": [1, 5]}],
+         "back": [{"node": "n4", "layers": [6, 8]}]}]})
+    assert man.l0 == 3
+    assert man.segments["F1"]["splits"] == [[1, 5]]
+    assert man.segments["Bgeneral1"]["splits"] == [[6, 8]]
+    assert wired == {"F0": ("Bgeneral0", "general"), "F1": ("Bgeneral1", "general")}
+
+
+def test_each_channel_still_has_to_join_up() -> None:
+    with pytest.raises(ValueError, match="没人算"):
         build({"channels": [
             {"front": [{"node": "n1", "layers": [1, 3]}],
              "back": [{"node": "n2", "layers": [4, 8]}]},
             {"front": [{"node": "n3", "layers": [1, 5]}],
-             "back": [{"node": "n4", "layers": [6, 8]}]}]})
+             "back": [{"node": "n4", "layers": [7, 8]}]}]})
 
 
 def test_all_problems_are_reported_at_once() -> None:

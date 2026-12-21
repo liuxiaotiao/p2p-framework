@@ -1647,6 +1647,37 @@ REPLACE=1 bash ./deploy_15.sh fetch && bash ./deploy_15.sh verify
 # 之后按 5.3 跑连续性测试，结果另存，例如 RESULTS=results/run_glm47_vllm_1f_norb.json
 ```
 
+### 5.32 GLM-4.7-Flash 的 Petals 贪心分配（不再平衡，`glm47flash/plan_petals_auto_greedy.json`）
+
+原始文件 `glm47flash/petals/plan_glm47flash_16k_auto_greedy.json`（Petals 侧 `plan_greedy.py`：从剩余节点里先建最快的链、
+不做再平衡、每张卡按上限填层），**旧拓扑编号**，转换同 5.25：
+
+```bash
+python3 examples/petals_to_layout.py glm47flash/petals/plan_glm47flash_16k_auto_greedy.json \
+  --old-hosts task/hosts_old.txt --hosts task/hosts.txt --out glm47flash/layout_petals_auto_greedy.json
+#   旧编号 → 现在（按机器名）：N09→N10、N10→N11、N11→N12、N12→N13
+python3 examples/manual_plan.py glm47flash/layout_petals_auto_greedy.json --config glm47flash/config.json \
+  --ctx 16384 --out glm47flash/plan_petals_auto_greedy.json
+```
+
+3 条链、12 台，专家全装，**各链 L₀ 都是 13**；N09、N14、N15 空闲：
+
+| 链 | 前段 | 后段 | Petals 估 TPOT |
+|---|---|---|---|
+| A | N01[1–13] | N02[14–26] → N03[27–39] → N05[40–47] | 241.7ms |
+| B | N07[1–13] | N04[14–26] → N06[27–39] → N08[40–47] | 244.0ms |
+| C | N11[1–13]（RTX） | N10[14–26] → N12[27–39]（RTX） → N13[40–47]（T4） | 252.0ms |
+
+与 `petals_auto`（5.25）比：每台都填到 13 层（auto 是 12/12/12/11，链 C 13/13/13/8），末台只剩 8 层；
+各台显存（含 16k KV）A30 / RTX6000 20.9GB、T4 12.8GB；Petals 自己估的三条 TPOT 与 auto 相同。
+
+```bash
+source glm47flash/use_plan.sh petals_auto_greedy
+bash ./deploy_15.sh sync
+REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
+bash ./deploy_15.sh verify
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

@@ -1708,6 +1708,34 @@ REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
 bash ./deploy_15.sh verify
 ```
 
+### 5.34 GLM-4.7-Flash 的 Petals 贪心分配，每台 ≤ 10 层（`glm47flash/plan_petals_cap10_greedy.json`）
+
+原始文件 `glm47flash/petals/plan_glm47flash_16k_cap10_greedy.json`：同 5.33 的贪心算法，另加每台最多 10 层
+（`max_layers=10`）；新拓扑编号，不用 `--old-hosts`：
+
+```bash
+python3 examples/petals_to_layout.py glm47flash/petals/plan_glm47flash_16k_cap10_greedy.json \
+  --hosts task/hosts.txt --out glm47flash/layout_petals_cap10_greedy.json
+python3 examples/manual_plan.py glm47flash/layout_petals_cap10_greedy.json --config glm47flash/config.json \
+  --ctx 16384 --out glm47flash/plan_petals_cap10_greedy.json
+```
+
+2 条链、10 台，专家全装，L₀ = 10；N10、N11（RTX6000）与 N13–N15（T4）空闲：
+
+| 链 | 前段 | 后段 | Petals 估 TPOT |
+|---|---|---|---|
+| A | N02[1–10] | N01[11–20] → N03[21–30] → N04[31–40] → N05[41–47]（全 A30） | 269.8ms |
+| B | N09[1–10] | N06[11–20] → N07[21–30] → N08[31–40] → N12[41–47]（RTX，跨站） | 277.0ms |
+
+每台 10 层 16.1GB（前段 15.0GB）、末台 7 层 11.2GB。Petals 估吞吐 7.32 token/s（5.33 是 12.24）。
+
+```bash
+source glm47flash/use_plan.sh petals_cap10_greedy
+bash ./deploy_15.sh sync
+REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
+bash ./deploy_15.sh verify
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

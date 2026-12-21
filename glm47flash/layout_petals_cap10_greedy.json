@@ -1,0 +1,92 @@
+{
+  "_note": "由 examples/petals_to_layout.py 从 Petals 分配转来：完整模型（专家全装），原表层号是 0-based 切片（0:8 = 第 1–8 层）；task=any → 共享后段池。",
+  "l0": 10,
+  "channels": [
+    {
+      "task": "any",
+      "chain": "A",
+      "front": [
+        {
+          "node": "N02",
+          "layers": [
+            1,
+            10
+          ]
+        }
+      ],
+      "back": [
+        {
+          "node": "N01",
+          "layers": [
+            11,
+            20
+          ]
+        },
+        {
+          "node": "N03",
+          "layers": [
+            21,
+            30
+          ]
+        },
+        {
+          "node": "N04",
+          "layers": [
+            31,
+            40
+          ]
+        },
+        {
+          "node": "N05",
+          "layers": [
+            41,
+            47
+          ]
+        }
+      ]
+    },
+    {
+      "task": "any",
+      "chain": "B",
+      "front": [
+        {
+          "node": "N09",
+          "layers": [
+            1,
+            10
+          ]
+        }
+      ],
+      "back": [
+        {
+          "node": "N06",
+          "layers": [
+            11,
+            20
+          ]
+        },
+        {
+          "node": "N07",
+          "layers": [
+            21,
+            30
+          ]
+        },
+        {
+          "node": "N08",
+          "layers": [
+            31,
+            40
+          ]
+        },
+        {
+          "node": "N12",
+          "layers": [
+            41,
+            47
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -190,6 +190,7 @@ def estimate_capacity_by_tier(
     *,
     max_nodes: int = 4,
     n_fronts: int | None = None,
+    extra_nodes: int = 0,
 ) -> CapacityEstimate:
     """II.7.1 Step 1：分档估上限。
 
@@ -203,7 +204,11 @@ def estimate_capacity_by_tier(
     specs: dict[str, SegmentSpec] = {"front": front_spec}
     specs.update({f"back:{u}": s for u, s in back_specs.items()})
 
-    forms = {name: enumerate_forms(s, tiers, max_nodes=max_nodes) for name, s in specs.items()}
+    # extra_nodes：段形态除了最少台数的，还算上多 extra_nodes 台的（默认 0）。GLM 的后段 ~43GB，
+    # 两台的形态只有 A30+A30（gsm8k 还有 A30+RTX6000）—— 条数被 A30 台数卡死，RTX6000 / T4
+    # 大多闲着；放开到 3 台才把 RTX6000+RTX6000+T4 这类慢段算进条数
+    forms = {name: enumerate_forms(s, tiers, max_nodes=max_nodes, extra_nodes=extra_nodes)
+             for name, s in specs.items()}
 
     reports: list[TierReport] = []
     for t in tiers:
@@ -307,10 +312,16 @@ def _exact_slot_packing(
         # 稀缺优先：可行形态少的段先安排
         need.sort(key=lambda s: len(forms.get(s, [])))
         supply = dict(supply0)
+        # 记忆化：同一个 (第几条段, 各档剩余) 只搜一次。档只有几个，状态空间很小；
+        # 不记的话形态一多（--form-extra-nodes）DFS 会指数爆炸，Step 1 卡住几分钟。
+        dead: set[tuple] = set()
 
         def dfs(i: int) -> bool:
             if i >= len(need):
                 return True
+            key = (i, tuple(supply[t] for t in tier_names))
+            if key in dead:
+                return False
             for form in sorted(forms[need[i]], key=len):
                 if all(supply.get(tn, 0) >= form.count(tn) for tn in set(form)):
                     for tn in form:
@@ -319,6 +330,7 @@ def _exact_slot_packing(
                         return True
                     for tn in form:
                         supply[tn] += 1
+            dead.add(key)
             return False
 
         return dfs(0)

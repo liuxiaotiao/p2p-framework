@@ -80,6 +80,44 @@ def _model_config(arg: str | None) -> tuple[dict, str]:
     return json.loads(p.read_text(encoding="utf-8")), p.parent.name
 
 
+def _gpu_key(name: str) -> str:
+    s = str(name).upper().replace(" ", "")
+    for w in ("NVIDIA", "QUADRO", "TESLA"):
+        s = s.replace(w, "")
+    return "RTX6000" if s.startswith("RTX") else s
+
+
+def by_gpu_type(meas: dict, table: dict, topo) -> dict:
+    """{真集群节点: 值} → {拓扑节点: 同型号实测的均值}。值是数（ms/层）或数的字典（显存表）。
+
+    合成拓扑（sim64/）的节点编号和真集群无关：N01 在那里可能是 T4。按编号直接套会把 A30 的实测
+    套到 T4 上 —— 只能按型号（拓扑的 role ↔ 实测表的 gpu 名）对。"""
+    gpu_of = {n: _gpu_key(v.get("gpu", "")) for n, v in table.get("per_node", {}).items()}
+    groups: dict[str, list] = {}
+    for n, v in meas.items():
+        if gpu_of.get(n):
+            groups.setdefault(gpu_of[n], []).append(v)
+    out = {}
+    for node in topo.nodes:
+        vs = groups.get(_gpu_key(node.tier))
+        if not vs:
+            continue
+        if isinstance(vs[0], dict):
+            m = {}
+            for f in vs[0]:
+                xs = [x.get(f) for x in vs]
+                m[f] = (float(np.mean(xs)) if all(isinstance(x, (int, float)) and x is not None
+                                                  and not isinstance(x, bool) for x in xs)
+                        else xs[0])
+            out[node.id] = m
+        else:
+            out[node.id] = float(np.mean(vs))
+    missing = sorted({_gpu_key(n.tier) for n in topo.nodes} - set(groups))
+    if missing:
+        print(f"  ⚠ 实测表里没有 {missing} 型号 —— 这些节点退回拓扑的理论值")
+    return out
+
+
 def rule(t: str) -> None:
     print(f"\n\033[1m{t}\033[0m\n" + "─" * 78)
 
@@ -172,6 +210,10 @@ def main() -> int:
                          "（2026-10-20 之前的默认，原样重出旧方案时加 --rent-policy smallest_sufficient）")
     ap.add_argument("--endpoint-w", type=float, default=None,
                     help="后段端点项权重（PlannerConfig.endpoint_w，默认 1.0）；0 = 文档原始目标函数")
+    ap.add_argument("--topo", type=Path, default=None,
+                    help="拓扑 JSON（默认 --data 目录里的 topo_fabric_mbps.json），如合成的 "
+                         "sim64/topo_00.json。给了它，--layer-times 的实测就**按 GPU 型号**套到"
+                         "拓扑节点上（实测表的节点编号是真集群的，与合成拓扑的编号无关）")
     ap.add_argument("--layer-times", type=Path, default=None,
                     help="逐层实测（p2pmoe.deploy.layer_bench merge 的产物）：用实测的 ms/层 "
                          "代替拓扑 compute_capacity 推出来的相对值")
@@ -218,6 +260,21 @@ def main() -> int:
     ap.add_argument("--balance-by-round", action="store_true",
                     help="后段按轮次分组收紧：所有 task 的第 1 条一起平衡、第 2 条一起平衡……；"
                          "--single-front 时自动打开")
+    ap.add_argument("--balance-global", action="store_true",
+                    help="后段收紧不分组：全部后段一起平衡，目标区间取全体后段时延的中位 ± β"
+                         "（不按 task、也不按轮次）")
+    ap.add_argument("--balance-mix", action="store_true",
+                    help="收紧之后把快卡、慢卡混编进每条后段，拉齐全体后段时延（快段会变慢）；"
+                         "只在已被后段占用的节点之间重分")
+    ap.add_argument("--balance-mix-tasks", action="store_true",
+                    help="混编之后再做任务间拉平（慢链不集中到一个任务；可借空闲节点组三机链），隐含 --balance-mix")
+    ap.add_argument("--no-back-rebalance", action="store_true",
+                    help="对照组：后段建完不做再平衡（跳过两轮筛 tighten_lex 与混编）；前段及 Step 4–6 照旧")
+    ap.add_argument("--mix-slack", type=float, default=0.15,
+                    help="任务间拉平时单条后段允许比混编后的最慢值再慢多少（比例，默认 0.15）")
+    ap.add_argument("--form-extra-nodes", type=int, default=0,
+                    help="Step 1 估条数时也算比最少台数多几台的段形态（默认 0）；1 = 三机后段也算，"
+                         "RTX6000 / T4 才会被用来多建通道")
     ap.add_argument("--exact-fallback", action="store_true",
                     help="逐条建后段时 beam 建不出，就用精确放置（planner/exact.py）再试一次；"
                          "beam 建得出的方案不变（PlannerConfig.exact_fallback）")
@@ -277,7 +334,7 @@ def main() -> int:
         raise SystemExit(f"--theta 要在 (0, 1] 里，收到 {args.theta}")
     if not 0 < args.avail <= 1:
         raise SystemExit(f"--avail 要在 (0, 1] 里，收到 {args.avail}")
-    topo = load_topology(D / "topo_fabric_mbps.json", d_model=int(hf_cfg["hidden_size"]),
+    topo = load_topology(args.topo or D / "topo_fabric_mbps.json", d_model=int(hf_cfg["hidden_size"]),
                          dtype_bytes=args.dtype_bytes,
                          # 标称显存 + --kv-reserve-gb：KV 预留直接从每台的标称可用量里扣
                          reserve_gb=args.reserve_gb + ((args.kv_reserve_gb or 0.0)
@@ -292,6 +349,10 @@ def main() -> int:
         if not meas:
             raise SystemExit(f"{args.layer_times} 里没有 {args.layer_time_key} 这一列；"
                              f"有的是 {table.get('keys')}")
+        if args.topo:
+            meas = by_gpu_type(meas, table, topo)
+            print(f"  实测按 GPU 型号套到 {args.topo} 的 {len(meas)} 台节点上"
+                  f"（同型号实测的均值；实测表的节点编号是真集群的）")
         if args.theory_times:
             print(f"  计算项   用理论值（拓扑 compute_capacity 反比；--theory-times，"
                   f"实测 {args.layer_time_key} 只列出来对照，不参与规划），ms/层：")
@@ -310,6 +371,8 @@ def main() -> int:
 
             mem = {k: v for k, v in per_node_memory(table, args.mem_prefill_tokens).items()
                    if v.get("total_gb")}
+            if args.topo:
+                mem = by_gpu_type(mem, table, topo)
             if not mem:
                 raise SystemExit(f"{args.layer_times} 里没有显存实测（旧版 layerbench 的结果？重跑一次）")
             topo, mrows = apply_layer_memory(topo, mem, margin_gb=args.mem_margin_gb,
@@ -451,6 +514,12 @@ def main() -> int:
                         tighten_exact=args.tighten_exact,
                         exact_fallback=args.exact_fallback,
                         balance_by_round=args.balance_by_round,
+                        balance_global=args.balance_global,
+                        balance_mix=args.balance_mix,
+                        form_extra_nodes=args.form_extra_nodes,
+                        balance_mix_tasks=args.balance_mix_tasks,
+                        mix_slack=args.mix_slack,
+                        back_rebalance=not args.no_back_rebalance,
                         front_first=args.front_first,
                         chain_beam=args.chain_beam,
                         raw_fill=args.raw_fill,

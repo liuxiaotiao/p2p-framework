@@ -1505,6 +1505,148 @@ REPLACE=1 bash ./deploy_15.sh fetch      # 集群里有 petals_cap8 的完整 GL
 bash ./deploy_15.sh verify
 ```
 
+### 5.26 仿真用的 64 节点合成拓扑（`sim64/`）
+
+参考图 `sim64/latency_cdf_ref.png` 的曲线 A（节点间平均时延 CDF）拟合成移位对数正态：
+时延 = 1.435ms + LogNormal(ln 1.412, 1.091)，中位 2.85ms、93% 分位 8.5ms、99% 分位 19ms，
+与数字化的 136 个点 CDF 最大偏差 0.04（`sim64/check.png`）。按它合成 20 个 64 节点全连接拓扑：
+
+```bash
+python3 examples/fit_latency_cdf.py sim64/latency_cdf_ref.png --out sim64/latency_A_fit.json   # 要 Pillow + scipy
+python3 examples/synth_topo.py --fit sim64/latency_A_fit.json --n 64 --count 20 --bw 700 1000 \
+  --seed 2026 --out-dir sim64                                                                 # 只要 numpy
+```
+
+* 格式同 `task/topo_fabric_mbps.json`（`load_topology` 直接读）：2016 条无向边，带宽 700–1000Mbps 均匀；
+* 每台独立均匀地抽 A30 / RTX6000 / T4（算力、显存与 15 节点拓扑相同），每个拓扑配比不同（见 `summary.json`）；
+* 时延直接当单向传播时延用（`--latency-as rtt` 则除以 2），超过 50ms 的重抽；各边独立同分布；
+* 同一组参数重跑逐字节相同。
+
+### 5.27 GLM-4.7-Flash 在 20 个合成拓扑上的规划（`sim64/glm47/`）
+
+后段优先、前段条数 = 后段条数：用原来的六步流水线（不加 `--single-front`）—— 先建后段（Step 3），
+再建前段并按回环裁剪留下与后段同样多的条数（Step 5–6），超建的前段留作备胎。每个拓扑两份：
+`plan_vllm_topoXX`（vLLM 实测 ms/层）与 `plan_theory_topoXX`（理论算力），显存都用 vLLM 实测。
+
+```bash
+bash sim64/run_glm47.sh        # 40 次规划 + sim64/glm47/summary.tsv，约 1 分钟
+```
+
+* `task_deploy.py --topo <拓扑>`：换拓扑；给了它，`--layer-times` 的实测按 **GPU 型号**套到拓扑节点上
+  （实测表的 N01 是真集群的 A30，合成拓扑的 N01 可能是 T4）；
+* `--eta 0.5 --w-cap 12`：合成拓扑各边时延独立同分布，默认 η=0.15 / w_cap=ρ_w×典型跳 时公共带人口凑不够；
+  0.3 / 8ms 也有 3 个拓扑建不出，0.5 / 12ms 20 个都建得出；
+* `--exact-fallback` 也用于 Step 5 建前段：出口限定在 Q_F^out、剩下的出口多是 T4 时 beam 会全剪掉。
+
+结果：9–17 条通道（前段 = 后段），vLLM 版每 token 中位 32–37ms、最慢 75–134ms（含 RTX6000 / T4 的后段），
+理论版中位 25–27ms、最慢 37–69ms；终审组内极差都超过 η（慢卡后段与 A30 后段同 task 混在一起）。
+
+### 5.28 后段快慢卡混编（`--balance-mix`，`sim64/glm47_mix/`）
+
+收紧（tighten_lex）只拆目标区间（中位 ± 30%）外的段：多数后段是两台 A30（~17ms）时区间就是 12–22ms，
+A30 段不动；区间外的 RTX6000 / T4 段重建时没有空闲 A30 可用，拉不回来。按 task 分组、按轮次分组、
+全体一组（`--balance-global`，`sim64/glm47_global/`）都是这个结果。
+
+`--balance-mix`（`planner/mix.py`）在收紧之后、只在已被后段占用的节点之间重分（空闲节点留给前段）：
+① 削峰：最慢段与较快段合并节点池、精确地重新二分，较慢那条变快就采纳；② 拉平：在不超过全体最慢值的前提下，
+逐对缩小两段之差（快段会分到慢卡的层）。
+
+```bash
+OUT=glm47_mix EXTRA=--balance-mix bash sim64/run_glm47.sh
+```
+
+| 20 个拓扑 | 后段最慢（中位） | 全体后段极差（中位） | 每 token 中位 / 最慢 |
+|---|---|---|---|
+| vLLM，原来 | 92.9ms | 447% | 33.3 / 134ms |
+| vLLM，混编 | 50.9ms | 183% | 34.7 / 109ms |
+| 理论值，原来 | 22.8ms | 35% | 26.2 / 69ms |
+| 理论值，混编 | 19.1ms | 10% | 26.6 / 73ms |
+
+vLLM 下拉不到一个水平：显存只允许一台 A30 放 ~22 层（半条后段），只要链上有 RTX6000，就至少有 ~22 层按
+2.0ms/层算，≥ ~50ms；15 台 A30 不够 13 条每条两台。混编把最慢从 ~93ms 压到 ~51ms，A30 双机段保持 17ms ——
+再往中间拉只会把 17ms 的段变成 ~51ms，最慢值不会再降。
+
+**任务间拉平（`--balance-mix-tasks`，`sim64/glm47_mixtask/`）**：混编只看单条链，vLLM 下慢链全落到 gsm8k
+（只有 gsm8k 的半条后段 ~18.9GB 放得进一台 RTX6000，mbpp / no_robots 的半条 ~21.6–22GB 放不进）。
+这一步取平均时延最高的任务的慢链与最低的任务的快链，合并节点**再借最多 2 台空闲节点**重新二分
+（mbpp / no_robots 组成 A30 + 两段 RTX6000 的三机链），各任务后段平均时延之差变小、且单条不超过
+混编后最慢值 ×1.15（`--mix-slack`）就采纳；空闲节点至少留够前段。
+
+| vLLM，20 个拓扑 | 后段最慢 | 各任务后段均值差 | 慢段（>30ms）gsm8k / mbpp / no_robots | 每 token 中位 gsm8k / mbpp / no_robots |
+|---|---|---|---|---|
+| 原来 | 92.9ms | 33.7ms | 58/91 · 0/83 · 1/75 | 66.5 / 31.9 / 32.1ms |
+| 混编 | 50.9ms | 27.2ms | 79/91 · 1/82 · 1/75 | 65.0 / 33.0 / 33.1ms |
+| 混编 + 任务间拉平 | 56.9ms | 3.0ms | 37/91 · 23/83 · 21/75 | 38.0 / 35.3 / 36.5ms |
+
+理论值下三种差别很小（各任务均值差 2.6 → 1.1 → 0.3ms）。vLLM 版每份规划约 30 秒。
+
+### 5.29 单前段（`--single-front`，`sim64/glm47_1f/`）
+
+```bash
+OUT=glm47_1f EXTRA=--single-front bash sim64/run_glm47.sh     # 每份约 30 秒（收紧用精确放置）
+```
+
+后段与多前段版同条数（20 个拓扑共 249 条），只建一条前段、放一台，所有通道共用；后段按轮次分组收紧。
+vLLM 版前段 17 个拓扑落在 RTX6000（A30 被后段用完）、3 个在 A30；理论版 20 个都是 RTX6000。
+每 token 中位 29.0ms（vLLM）/ 24.6ms（理论），最慢 116 / 38ms；平均用 28 台（多前段版 ~48 台）。
+
+### 5.30 单前段 + 三机形态（`--form-extra-nodes 1`）± 混编（`sim64/glm47_1f_x3*/`）
+
+Step 1 估条数默认只认最少台数的后段形态：GLM 后段 ~43GB，两台放得下的只有 A30+A30（gsm8k 还有 A30+RTX6000），
+条数被 A30 台数卡住，RTX6000 / T4 大多闲着（单前段平均只用 28 台）。`--form-extra-nodes 1` 把三台（以及 T4 的四台）
+形态也算进条数；`--balance-mix` 再把 A30 拆开与慢卡混编。估条数的整数配平加了记忆化（结果不变，形态多时不再卡住）。
+
+| 20 个拓扑 | 通道 | 平均用 | 每 token 中位 / 最慢（中位） | 吞吐合计（每条通道 1 个请求在飞） |
+|---|---|---|---|---|
+| vLLM，单前段 | 249 | 28 台 | 29.0 / 105ms | 7,504 token/s |
+| vLLM，+三机形态 | 450 | 62.5 台 | 101.1 / 177ms | 8,130 token/s |
+| vLLM，+三机形态 + 混编 | 452 | 61.5 台 | 83.0 / 113ms | 5,384 token/s |
+| 理论，单前段 | 249 | 28 台 | 24.6 / 31ms | 9,859 token/s |
+| 理论，+三机形态 | 449 | 62.4 台 | 30.9 / 58ms | 14,046 token/s |
+| 理论，+三机形态 + 混编 | 451 | 61.8 台 | 32.0 / 44ms | 13,850 token/s |
+
+三机形态下 A30 全被后段用掉，唯一的前段多落在 T4（vLLM 14 / 20，理论 20 / 20）。
+
+### 5.31 对照组：后段不做再平衡（`--no-back-rebalance`，`glm47flash/plan_glm47_vllm_*_norb.json`）
+
+`--no-back-rebalance`（`PlannerConfig.back_rebalance=False`）：Step 3 逐条建完后段就冻结，跳过两轮筛
+（间隙诊断 + tighten_lex，不论按 task / 按轮次 / 全体分组）和混编；前段、Step 4–6、终审照旧。
+命令与 5.22 相同，只多这一个开关（默认不加时 5.22 的两份清单逐字节重出）：
+
+```bash
+python3 examples/task_deploy.py $C --front-first  --no-back-rebalance --save-plan glm47flash/plan_glm47_vllm_ff_norb.json
+python3 examples/task_deploy.py $C --single-front --no-back-rebalance --save-plan glm47flash/plan_glm47_vllm_1f_norb.json
+```
+
+规划器估计（vLLM 实测 ms/层，每 token = 前段 + 正向 + 后段 + 回环）：
+
+| 后段 | `vllm_1f`（再平衡） | `vllm_1f_norb`（对照） | `vllm_ff` = `vllm_ff_norb` |
+|---|---|---|---|
+| no_robots0 | N03+N05 27.1ms | 同左 | N05+N01 16.5ms |
+| mbpp0 | N06+N07 27.6 | 同左 | N04+N06 18.4 |
+| gsm8k0 | N04+N02 27.5 | 同左 | N02+N07 18.8 |
+| mbpp1 | **N08+N10+N09 36.5**（第 26 层放到 RTX6000 N10） | **N08+N09 28.3** | N08+N12+N11 61.1 |
+| gsm8k1 | N12+N01 61.6 | N01+N12 63.2 | N09+N10 59.8 |
+| 节点 | 12 | 11 | 12 |
+| 每 token 均值 / std / CV | 36.0 / 13.2 / 0.37 | 34.8 / 14.2 / 0.41 | 34.9 / 20.9 / 0.60 |
+| 最慢 | 61.6 | 63.2 | 61.1 |
+| 吞吐（Σ1000/t50） | 153 token/s | 161 token/s | 201 token/s |
+| 终审（同 task 最坏相对极差） | 123% | 129% | 227% |
+
+* **前段优先（ff）：再平衡什么都没做**（两组都 0 轮提交），对照清单与 `plan_glm47_vllm_ff.json` 逐字节相同 —— 不用另部署。
+  第 1 组三条 A30 双机 15–17ms、第 2 组两条 ~55ms，各自都在自己组的中位 ±30% 里。
+* **后段优先（1f）：再平衡只动了第 2 组**（mbpp1 15.8ms、gsm8k1 54.0ms，中位 34.9 → 区间 [24.4, 45.4]，两条都在区间外）：
+  过快的 mbpp1 按「贴近下沿 24.4」重建，被故意拆进一台 RTX6000（+8.1ms），换来 gsm8k1 快 1.7ms。
+  结果最慢降 1.6ms、CV 0.41 → 0.37，但均值升 1.2ms、吞吐 −5%、多用一台节点 —— 「拉齐」是靠把快的变慢。
+
+部署（真集群实测对照）：
+
+```bash
+source glm47flash/use_plan.sh vllm_1f_norb      # hosts 自动只留 11 台
+REPLACE=1 bash ./deploy_15.sh fetch && bash ./deploy_15.sh verify
+# 之后按 5.3 跑连续性测试，结果另存，例如 RESULTS=results/run_glm47_vllm_1f_norb.json
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

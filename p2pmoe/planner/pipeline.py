@@ -383,6 +383,7 @@ def _plan_once(
 
     # ---------------- Step 1：分档估上限 -----------------------------------
     cap = estimate_capacity_by_tier(nodes, front_spec_free, back_specs, tasks,
+                                    extra_nodes=cfg.form_extra_nodes,
                                     n_fronts=1 if cfg.single_front else None)
     log.append(
         f"[Step 1] 分档估算：活跃供给 {cap.active_supply_gb:.0f}GB，"
@@ -638,14 +639,22 @@ def _plan_once(
         backs[t.name] = built[t.name]
 
     # 两轮筛：先间隙检测去慢尾，再字典序收紧
-    by_round = cfg.balance_by_round or cfg.single_front
-    if by_round:
+    by_round = cfg.balance_by_round or cfg.single_front or cfg.balance_global
+    if not cfg.back_rebalance:
+        log.append("[Step 3·收紧] 对照组（--no-back-rebalance）：后段建完即冻结，不做两轮筛 / 混编")
+    if by_round and cfg.back_rebalance:
         # 按轮次分组：第 k 组 = 每个 task 的第 k 条后段（按轮次交错建段时第 k 轮建的那条）。
         # 组内各段属于不同 task、驻留集不同，重建时各用各的 spec；目标区间取组内中位 ± β。
+        # balance_global：只有一组 = 全部后段。
         names = [t.name for t in order]
-        for k in range(max((len(backs[u]) for u in names), default=0)):
-            members = [u for u in names if len(backs[u]) > k]
-            segs = [backs[u][k] for u in members]
+        if cfg.balance_global:
+            groups = [[(u, i) for u in names for i in range(len(backs[u]))]]
+        else:
+            groups = [[(u, k) for u in names if len(backs[u]) > k]
+                      for k in range(max((len(backs[u]) for u in names), default=0))]
+        for k, slots in enumerate(groups):
+            members = [u for u, _ in slots]
+            segs = [backs[u][i] for u, i in slots]
             if len(segs) < 2:
                 continue
             gap = detect_gap_robust([s.delay_ms for s in segs], theta1=cfg.gap_theta1, k=cfg.gap_k)
@@ -659,17 +668,18 @@ def _plan_once(
                 head_cost=head_cost,
                 tail_cost=tail_cost,
             )
-            for u, s in zip(members, res.segments):
-                backs[u][k] = s
+            for (u, i), s in zip(slots, res.segments):
+                backs[u][i] = s
             free = res.free_nodes
             log.append(
-                f"[Step 3·收紧] 第 {k + 1} 组（" + "、".join(f"{u}{k}" for u in members)
+                ("[Step 3·收紧] 全体后段（" if cfg.balance_global else f"[Step 3·收紧] 第 {k + 1} 组（")
+                + "、".join(f"{u}{i}" for u, i in slots)
                 + f"）目标区间 [{band[0]:.1f},{band[1]:.1f}]ms，"
                 f"{res.committed} 轮提交 / {res.rolled_back} 轮回退，"
                 f"(D_max,D_Σ): {res.history[0][0]:.1f}→{res.history[-1][0]:.1f}；"
                 + "、".join(f"{s.label()} {s.delay_ms:.1f}ms" for s in res.segments)
             )
-    for t in ([] if by_round else tasks):
+    for t in ([] if by_round or not cfg.back_rebalance else tasks):
         segs = backs[t.name]
         if len(segs) < 2:
             continue
@@ -691,6 +701,30 @@ def _plan_once(
             f"{res.committed} 轮提交 / {res.rolled_back} 轮回退，"
             f"(D_max,D_Σ): {res.history[0][0]:.1f}→{res.history[-1][0]:.1f}"
         )
+
+    if cfg.back_rebalance and (cfg.balance_mix or cfg.balance_mix_tasks):
+        from .mix import rebalance_mix
+
+        slots = [(u, i) for u in (t.name for t in order) for i in range(len(backs[u]))]
+        before = [backs[u][i] for u, i in slots]
+        used0 = {v for s in before for v in s.nodes}
+        mixed, info = rebalance_mix(
+            before, [back_specs[u] for u, _ in slots], node_map, net,
+            Objective(mu_ms=cfg.mu_ms, jitter_w=cfg.jitter_w), hop_slack=cfg.max_hops_slack,
+            free_nodes=set(free), fair_tasks=cfg.balance_mix_tasks, slack=cfg.mix_slack,
+            # 空闲节点至少留够前段：最终条数 + 超建
+            reserve=ceil((1 + cfg.kappa_over) * len(slots)) + cfg.n_standby + 2)
+        for (u, i), s in zip(slots, mixed):
+            backs[u][i] = s
+        free = (set(info["free"]) | used0) - {v for s in mixed for v in s.nodes}
+        d0 = [s.delay_ms for s in before]
+        d1 = [s.delay_ms for s in mixed]
+        log.append(
+            f"[Step 3·混编] 快慢卡重组 {info['accepted']} 次"
+            + (f"（其中任务间拉平 {info['fair']} 次）" if cfg.balance_mix_tasks else "")
+            + "：全体后段 "
+            f"{min(d0):.1f}–{max(d0):.1f}ms → {min(d1):.1f}–{max(d1):.1f}ms；"
+            + "、".join(f"{s.label()} {s.delay_ms:.1f}ms" for s in mixed))
 
     all_backs = [s for v in backs.values() for s in v]
     if not all_backs:
@@ -965,6 +999,7 @@ def _plan_once(
         fronts: list[Segment] = []
         pool = set(free)
         front_obj = Objective(mu_ms=cfg.mu_ms, jitter_w=cfg.jitter_w)
+        n_exact = 0
         for _ in range(n_f_build):
             s = deploy_path(
                 front_spec, sorted(pool), node_map, net, front_obj,
@@ -973,6 +1008,12 @@ def _plan_once(
                 legacy_beam=cfg.beam_legacy,
                 hop_slack=cfg.max_hops_slack,
             )
+            if s is None and cfg.exact_fallback:
+                # beam 先按快慢剪候选，出口限定在 Q_F^out 时会把剩下的出口（多是慢卡）全剪掉：
+                # 64 节点合成拓扑里 Q_F^out 还剩 10 台 T4 空着，beam 却返回 None
+                s = exact_path(front_spec, sorted(pool), node_map, net, front_obj,
+                               hop_slack=cfg.max_hops_slack)
+                n_exact += s is not None
             if s is None:
                 break
             fronts.append(s)
@@ -981,6 +1022,7 @@ def _plan_once(
             f"[Step 5] 超建目标 {n_f_build_target} 条（κ_over={cfg.kappa_over}），"
             f"受 |Q_F^out|={len(q_out)} 封顶为 {n_f_build}，实建 {len(fronts)} 条，"
             f"全部 {max((s.hops for s in fronts), default=0)} 跳"
+            + (f"（{n_exact} 条 beam 建不出、精确放置补的）" if n_exact else "")
         )
 
         if len(fronts) >= 2:

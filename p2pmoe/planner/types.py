@@ -443,11 +443,29 @@ class PlannerConfig:
     """两轮筛按「轮次」分组，不按 task 分组：所有 task 的第 1 条后段一起收紧，第 2 条一起收紧 ……
     （第 k 条 = 按轮次交错建段时第 k 轮建的那条）。同一组里是不同 task 的段，各用各的驻留集重建。
     single_front 时自动打开（task_deploy --balance-by-round）。"""
+    balance_global: bool = False
+    """两轮筛**不分组**：全部后段（不论 task、不论轮次）放在一起收紧，目标区间取全体后段时延的
+    中位 ± β。与 balance_by_round 二选一，优先于它（task_deploy --balance-global）。"""
+    balance_mix: bool = False
+    """收紧之后把快卡、慢卡混编进每条后段，拉齐全体后段时延（planner/mix.py）。只在已被后段
+    占用的节点之间重分，空闲节点不动（task_deploy --balance-mix）。"""
+    balance_mix_tasks: bool = False
+    back_rebalance: bool = True
+    """False = 对照组：Step 3 建完后段就冻结，不做后段再平衡 —— 跳过两轮筛（间隙诊断 + tighten_lex，
+    不论按 task / 按轮次 / 全体分组）和混编；前段的收紧、公共带、回环裁剪照旧（task_deploy --no-back-rebalance）。"""
+    """混编之后再做任务间拉平：慢链不再集中到一个任务上（可从空闲池借最多 2 台节点组三机链）；
+    隐含 balance_mix（task_deploy --balance-mix-tasks）。"""
+    mix_slack: float = 0.15
+    """任务间拉平时，单条后段允许比混编后的全体最慢值再慢多少（比例）。"""
+    form_extra_nodes: int = 0
+    """Step 1 估条数时，段形态除了最少台数的，还算多几台的（task_deploy --form-extra-nodes）。
+    默认 0 = 只算最少跳数的形态（原文档口径）。"""
     exact_fallback: bool = False
     """Step 3 逐条建后段时（非 front_first），beam（deploy_path）建不出就再用精确放置
     （planner/exact.py，同一目标函数）试一次。beam 在「只剩小卡、要 4–5 台才放得下」的池子上会漏掉
     可行解：Qwen3-Next 第 3 条 gsm8k 的池子是 N04 + 3 台 RTX6000 + 3 台 T4，beam 返回 None，
-    精确放置给出 N12+N10+N11+N04（65.7ms）。默认 False：beam 建得出的方案一字不变，
+    精确放置给出 N12+N10+N11+N04（65.7ms）。Step 5 建前段同理（出口限定在 Q_F^out、剩下的
+    出口都是慢卡时 beam 会全剪掉）。默认 False：beam 建得出的方案一字不变，
     建不出的也照旧记缺口（task_deploy --exact-fallback）。"""
     tighten_exact: bool = False
     """两轮筛收紧（tighten_lex）重建段时用精确放置（planner/exact.py：枚举节点链 + 逐链 DP 切层，

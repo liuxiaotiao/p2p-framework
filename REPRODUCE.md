@@ -1678,6 +1678,36 @@ REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
 bash ./deploy_15.sh verify
 ```
 
+### 5.33 GLM-4.7-Flash 的 Petals 贪心分配（新拓扑重出，`glm47flash/plan_petals_auto_greedy_new.json`）
+
+原始文件 `glm47flash/petals/plan_glm47flash_16k_auto_greedy_new.json`：与 5.32 同一个贪心算法（不再平衡、每卡填满），
+但 Petals 侧用的是 `topo_fabric_mbps_20261105.json`，**编号已经是现在的**，不用 `--old-hosts`：
+
+```bash
+python3 examples/petals_to_layout.py glm47flash/petals/plan_glm47flash_16k_auto_greedy_new.json \
+  --hosts task/hosts.txt --out glm47flash/layout_petals_auto_greedy_new.json
+python3 examples/manual_plan.py glm47flash/layout_petals_auto_greedy_new.json --config glm47flash/config.json \
+  --ctx 16384 --out glm47flash/plan_petals_auto_greedy_new.json
+```
+
+3 条链、12 台，专家全装，各链 L₀ = 13；**9 台 A30 全用上**，N13、N14、N15（T4）空闲：
+
+| 链 | 前段 | 后段 | Petals 估 TPOT |
+|---|---|---|---|
+| A | N02[1–13] | N01[14–26] → N03[27–39] → N04[40–47]（全 A30） | 241.7ms |
+| B | N06[1–13] | N07[14–26] → N08[27–39] → N09[40–47]（全 A30） | 241.7ms |
+| C | N11[1–13]（RTX） | N05[14–26]（A30，跨站 WASH→RUTG） → N10[27–39] → N12[40–47]（RTX） | 251.9ms |
+
+与 5.32（旧编号版）比：不再用 T4（5.32 链 C 末台是 T4 N13、N09 空闲）；链 C 混进一台 A30，网络 6.3ms（两次跨站）。
+显存：13 层 20.9GB、末台 8 层 12.8GB。
+
+```bash
+source glm47flash/use_plan.sh petals_auto_greedy_new
+bash ./deploy_15.sh sync
+REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
+bash ./deploy_15.sh verify
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

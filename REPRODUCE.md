@@ -1736,6 +1736,38 @@ REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
 bash ./deploy_15.sh verify
 ```
 
+### 5.35 GLM-4.7-Flash 的 Petals 形态 + 全量再平衡（`glm47flash/plan_petals_balanced_strict.json`）
+
+原始文件 `glm47flash/petals/plan_glm47flash_16k_balanced_strict.json`（`full_balance_strict.py`）：Petals 的形态限制
+（每台 13 / 13 / 8 层、16k cache，同 5.33），链用本仓库规划器 Step 3 的 `deploy_path` 建，再 `tighten_lex`（β=1.3）
+\+ `rebalance_mix`（削峰 + 拉平）；每跳代价按真集群 /24 子网的 `pp_link_ms`（`serve_cal_v3_fabric.json`）。
+新拓扑编号，不用 `--old-hosts`：
+
+```bash
+python3 examples/petals_to_layout.py glm47flash/petals/plan_glm47flash_16k_balanced_strict.json \
+  --hosts task/hosts.txt --out glm47flash/layout_petals_balanced_strict.json
+python3 examples/manual_plan.py glm47flash/layout_petals_balanced_strict.json --config glm47flash/config.json \
+  --ctx 16384 --out glm47flash/plan_petals_balanced_strict.json
+```
+
+3 条链、12 台，专家全装，L₀ = 8；N13–N15（T4）空闲：
+
+| 链 | 前段 | 后段 | 规划 / numsim TPOT |
+|---|---|---|---|
+| A | N12[1–8]（RTX） | N04[9–21] → N03[22–34] → N09[35–47] | 51.4 / 50.9ms |
+| B | N10[1–8]（RTX） | N02[9–21] → N05[22–34] → N08[35–47] | 51.4 / 50.8ms |
+| C | N11[1–8]（RTX） | N01[9–21] → N07[22–34] → N06[35–47] | 51.4 / 51.0ms |
+
+形态是「RTX6000 前段放 8 层 + 三台 A30 各 13 层」，三条链一模一样（9 台 A30 正好分完）；后段每台 20.9GB、前段 11.7GB。
+TPOT 是那边的估计口径（不是 Petals 的 client 中转口径），不能和 5.32–5.34 的 ~240ms 直接比。
+
+```bash
+source glm47flash/use_plan.sh petals_balanced_strict
+bash ./deploy_15.sh sync
+REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
+bash ./deploy_15.sh verify
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

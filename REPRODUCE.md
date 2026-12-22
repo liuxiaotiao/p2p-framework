@@ -1797,6 +1797,21 @@ REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
 bash ./deploy_15.sh verify
 ```
 
+### 5.37 Qwen3-Next 对照组：后段不做再平衡（`qwen3-next/plan_q3next_1f_*_norb.json`）
+
+5.24 的三条命令各加 `--no-back-rebalance`（同 5.31）：
+
+```bash
+python3 examples/task_deploy.py $C --theory-times --no-back-rebalance --save-plan qwen3-next/plan_q3next_1f_theory_norb.json
+python3 examples/task_deploy.py $C                --no-back-rebalance --save-plan qwen3-next/plan_q3next_1f_lb_norb.json
+python3 examples/task_deploy.py $C --theory-times --exact-fallback --no-back-rebalance \
+  --save-plan qwen3-next/plan_q3next_1f_theory_3ch_norb.json
+```
+
+**三份都与原方案逐字节相同**（清单本身；`.log` 只多一行「对照组」）：原方案里后段收紧就是 0 轮提交 ——
+第 1 组 mbpp0 / gsm8k0 两条都是 4 台 A30（理论 16.2 / 16.2ms，layer bench 18.7 / 18.7ms），都在中位 ±30% 内；
+3ch 的第 2 组只有 gsm8k1 一条，不收紧。所以 Qwen3-Next 的「无后段再平衡」就是 5.24 的原方案，不用另部署。
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

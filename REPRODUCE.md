@@ -1768,6 +1768,35 @@ REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
 bash ./deploy_15.sh verify
 ```
 
+### 5.36 GLM-4.7-Flash 的 Petals 形态（每台 ≤ 10 层）+ 全量再平衡（`glm47flash/plan_petals_cap10_balanced_strict.json`）
+
+原始文件 `glm47flash/petals/plan_glm47flash_16k_cap10_balanced_strict.json`：同 5.35 的 `full_balance_strict.py`，
+形态限制换成 cap10（每台 10 / 10 / 8 层，同 5.34）；新拓扑编号：
+
+```bash
+python3 examples/petals_to_layout.py glm47flash/petals/plan_glm47flash_16k_cap10_balanced_strict.json \
+  --hosts task/hosts.txt --out glm47flash/layout_petals_cap10_balanced_strict.json
+python3 examples/manual_plan.py glm47flash/layout_petals_cap10_balanced_strict.json --config glm47flash/config.json \
+  --ctx 16384 --out glm47flash/plan_petals_cap10_balanced_strict.json
+```
+
+2 条链、10 台，专家全装；**各链 L₀ 不同**（A 到第 10 层、B 到第 7 层，清单 L₀ 取 7，协调器只配接得上的组合，见 5.25）；
+N10、N11（RTX6000）与 N13–N15（T4）空闲：
+
+| 链 | 前段 | 后段 | 规划 / numsim TPOT |
+|---|---|---|---|
+| A | N01[1–10]（A30） | N07[11–20] → N08[21–30] → N09[31–37] → N06[38–47]（全 A30） | 29.8 / 29.8ms |
+| B | N12[1–7]（RTX） | N03[8–17] → N04[18–27] → N02[28–37] → N05[38–47]（全 A30） | 46.5 / 46.0ms |
+
+两条链差 ~16ms：链 B 的前段在 RTX6000（7 层 × ~2ms），9 台 A30 不够两条链各 5 台。每台 10 层 16.1GB，前段 15.0 / 10.1GB。
+
+```bash
+source glm47flash/use_plan.sh petals_cap10_balanced_strict
+bash ./deploy_15.sh sync
+REPLACE=1 bash ./deploy_15.sh fetch      # 提示「继续？[y/N]」输入 y
+bash ./deploy_15.sh verify
+```
+
 ## 6. 参考数值（用来判断复现是否正常）
 
 | 实验 | 指标 | 历史值 |

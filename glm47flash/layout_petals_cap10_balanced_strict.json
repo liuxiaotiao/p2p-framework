@@ -1,0 +1,92 @@
+{
+  "_note": "由 examples/petals_to_layout.py 从 Petals 分配转来：完整模型（专家全装），原表层号是 0-based 切片（0:8 = 第 1–8 层）；task=any → 共享后段池。各链前段到的层不同（[7, 10]）：顶层 l0 取最小值，前段只配起点接得上的后段（Coordinator._compatible）。",
+  "l0": 7,
+  "channels": [
+    {
+      "task": "any",
+      "chain": "A",
+      "front": [
+        {
+          "node": "N01",
+          "layers": [
+            1,
+            10
+          ]
+        }
+      ],
+      "back": [
+        {
+          "node": "N07",
+          "layers": [
+            11,
+            20
+          ]
+        },
+        {
+          "node": "N08",
+          "layers": [
+            21,
+            30
+          ]
+        },
+        {
+          "node": "N09",
+          "layers": [
+            31,
+            37
+          ]
+        },
+        {
+          "node": "N06",
+          "layers": [
+            38,
+            47
+          ]
+        }
+      ]
+    },
+    {
+      "task": "any",
+      "chain": "B",
+      "front": [
+        {
+          "node": "N12",
+          "layers": [
+            1,
+            7
+          ]
+        }
+      ],
+      "back": [
+        {
+          "node": "N03",
+          "layers": [
+            8,
+            17
+          ]
+        },
+        {
+          "node": "N04",
+          "layers": [
+            18,
+            27
+          ]
+        },
+        {
+          "node": "N02",
+          "layers": [
+            28,
+            37
+          ]
+        },
+        {
+          "node": "N05",
+          "layers": [
+            38,
+            47
+          ]
+        }
+      ]
+    }
+  ]
+}
